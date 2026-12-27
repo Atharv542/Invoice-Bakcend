@@ -1,0 +1,154 @@
+export class HttpError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+import { gstTotals, round2 } from './tax.js';
+
+type Body = Record<string, unknown>;
+
+const asObject = (v: unknown): Body =>
+  typeof v === 'object' && v !== null ? (v as Body) : {};
+
+const str = (v: unknown, max = 500): string =>
+  typeof v === 'string' ? v.trim().slice(0, max) : '';
+
+const num = (v: unknown, label: string): number => {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0 || n > 1e9) {
+    throw new HttpError(400, `${label} must be a number between 0 and 1,000,000,000`);
+  }
+  return n;
+};
+
+const date = (v: unknown, label: string): string => {
+  const s = str(v, 10);
+  const d = new Date(`${s}T00:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== s) {
+    throw new HttpError(400, `${label} must be a real date in YYYY-MM-DD format`);
+  }
+  return s;
+};
+
+const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]$/;
+
+const gstin = (v: unknown, label: string): string => {
+  const s = str(v, 20).toUpperCase();
+  if (s && !GSTIN.test(s)) throw new HttpError(400, `${label} is not a valid 15 character GSTIN`);
+  return s;
+};
+
+export const stateCodeOf = (value: string) => (GSTIN.test(value) ? value.slice(0, 2) : '');
+
+export function parseCompany(input: unknown) {
+  const b = asObject(input);
+  const company = {
+    name: str(b.name, 120),
+    phone: str(b.phone, 40),
+    email: str(b.email, 120),
+    address: str(b.address),
+    taxId: gstin(b.taxId, 'Dealer GSTIN'),
+    pan: str(b.pan, 20),
+    paymentDetails: str(b.paymentDetails),
+    currency: str(b.currency, 5) || '₹',
+    bankHolder: str(b.bankHolder, 120),
+    bankName: str(b.bankName, 120),
+    accountNo: str(b.accountNo, 30),
+    ifsc: str(b.ifsc, 60),
+    declaration: str(b.declaration),
+    gstStartNumber: Math.floor(num(b.gstStartNumber || 1, 'First GST bill number')) || 1,
+  };
+  if (!company.name) throw new HttpError(400, 'Company name is required');
+  if (!company.phone) throw new HttpError(400, 'Phone number is required');
+  if (!company.address) throw new HttpError(400, 'Address is required');
+  return company;
+}
+
+export function parseInvoice(input: unknown, companyStateCode = '') {
+  const b = asObject(input);
+  const c = asObject(b.customer);
+  const type: 'simple' | 'gst' = b.type === 'gst' ? 'gst' : 'simple';
+
+  const customerGstin = gstin(c.gstin, 'Customer GSTIN');
+  const customer = {
+    name: str(c.name, 120),
+    phone: str(c.phone, 40),
+    email: str(c.email, 120),
+    address: str(c.address),
+    gstin: customerGstin,
+    stateCode: stateCodeOf(customerGstin),
+  };
+  if (!customer.name) throw new HttpError(400, 'Customer name is required');
+
+  const rawItems = Array.isArray(b.items) ? b.items : [];
+  if (rawItems.length === 0) throw new HttpError(400, 'Add at least one part or labour charge');
+  if (rawItems.length > 100) throw new HttpError(400, 'An invoice can have at most 100 items');
+
+  const items = rawItems.map((raw, i) => {
+    const item = asObject(raw);
+    const kind: 'part' | 'labour' = item.kind === 'labour' ? 'labour' : 'part';
+    const description = str(item.description, 200);
+    if (!description) throw new HttpError(400, `Item ${i + 1}: description is required`);
+    const quantity = num(item.quantity, `Item ${i + 1}: quantity`);
+    const price = num(item.price, `Item ${i + 1}: price`);
+    if (quantity === 0) throw new HttpError(400, `Item ${i + 1}: quantity must be more than 0`);
+
+    const gst = type === 'gst';
+    const hsn = gst ? str(item.hsn, 10) : '';
+    if (gst && !/^\d{4,8}$/.test(hsn)) {
+      throw new HttpError(400, `${description}: HSN/SAC code must be 4 to 8 digits`);
+    }
+    const taxRate = gst ? num(item.taxRate ?? 18, `Item ${i + 1}: GST rate`) : 0;
+    if (taxRate > 100) throw new HttpError(400, 'GST rate cannot be more than 100%');
+    const unit = str(item.unit, 10).toUpperCase() || (kind === 'labour' ? 'SERVICE' : 'PCS');
+    return { kind, description, hsn, unit, taxRate, quantity, price, amount: round2(quantity * price) };
+  });
+
+  // Totals are always calculated here, never trusted from the app.
+  const subtotal = round2(items.reduce((sum, it) => sum + it.amount, 0));
+  const discount = round2(num(b.discount ?? 0, 'Discount'));
+  if (discount > subtotal) throw new HttpError(400, 'Discount cannot be more than the subtotal');
+  const interState =
+    !!customer.stateCode && !!companyStateCode && customer.stateCode !== companyStateCode;
+  const totals =
+    type === 'gst'
+      ? gstTotals(items, discount, interState)
+      : {
+          subtotal,
+          taxSummary: [],
+          cgst: 0,
+          sgst: 0,
+          igst: 0,
+          taxAmount: 0,
+          total: round2(subtotal - discount),
+        };
+
+  const d = asObject(b.details);
+  const details = {
+    ownerName: str(d.ownerName, 120),
+    carModel: str(d.carModel, 80),
+    vehicleNo: str(d.vehicleNo, 30).toUpperCase(),
+    kmsDriven: str(d.kmsDriven, 20),
+    jobCardNo: str(d.jobCardNo, 40),
+    serviceType: str(d.serviceType, 80),
+    insuranceCo: str(d.insuranceCo, 120),
+    insuranceType: str(d.insuranceType, 80),
+    paymentMethod: str(d.paymentMethod, 60),
+  };
+
+  return {
+    type,
+    requestId: str(b.requestId, 60) || undefined,
+    convertedFromId: str(b.convertedFromId, 30),
+    details,
+    issueDate: date(b.issueDate, 'Invoice date'),
+    dueDate: str(b.dueDate) ? date(b.dueDate, 'Due date') : '',
+    customer,
+    items,
+    discount,
+    taxRate: 0,
+    ...totals,
+    notes: str(b.notes, 1000),
+  };
+}
