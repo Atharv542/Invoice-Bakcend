@@ -109,9 +109,9 @@ export function parseInvoice(input: unknown, companyStateCode = '') {
   const subtotal = round2(items.reduce((sum, it) => sum + it.amount, 0));
   const discount = round2(num(b.discount ?? 0, 'Discount'));
   if (discount > subtotal) throw new HttpError(400, 'Discount cannot be more than the subtotal');
-  // Every GST bill is split into CGST + SGST. To use IGST for other-state customers, replace with:
-  // !!customer.stateCode && !!companyStateCode && customer.stateCode !== companyStateCode
-  const interState: boolean = false;
+  // Chosen on the form: IGST, or CGST + SGST.
+  const taxType: 'igst' | 'cgst_sgst' = b.taxType === 'igst' ? 'igst' : 'cgst_sgst';
+  const interState = taxType === 'igst';
   const totals =
     type === 'gst'
       ? gstTotals(items, discount, interState)
@@ -149,6 +149,7 @@ export function parseInvoice(input: unknown, companyStateCode = '') {
     items,
     discount,
     taxRate: 0,
+    taxType,
     ...totals,
     notes: str(b.notes, 1000),
   };

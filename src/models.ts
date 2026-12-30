@@ -90,6 +90,7 @@ const invoiceSchema = new Schema(
     taxRate: amount,
     taxAmount: amount,
     total: amount,
+    taxType: { type: String, enum: ['cgst_sgst', 'igst'], default: 'cgst_sgst' },
     cgst: { type: Number, default: 0 },
     sgst: { type: Number, default: 0 },
     igst: { type: Number, default: 0 },
