@@ -1,6 +1,6 @@
 export const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
-export type TaxLine = { amount: number; hsn: string; taxRate: number };
+export type TaxLine = { amount: number; hsn: string; taxRate: number; kind: 'part' | 'labour' };
 
 /**
  * GST is worked out per HSN/SAC + rate group, like the printed summary table.
@@ -9,14 +9,14 @@ export type TaxLine = { amount: number; hsn: string; taxRate: number };
 export function gstTotals(lines: TaxLine[], discount: number, interState: boolean) {
   const subtotal = round2(lines.reduce((sum, l) => sum + l.amount, 0));
   let left = discount;
-  const groups = new Map<string, { hsn: string; rate: number; taxable: number }>();
+  const groups = new Map<string, { kind: TaxLine['kind']; hsn: string; rate: number; taxable: number }>();
   lines.forEach((l, i) => {
     // The last line takes the remainder, so the shares always add up to the discount.
     const share =
       i === lines.length - 1 ? left : subtotal ? round2((discount * l.amount) / subtotal) : 0;
     left = round2(left - share);
-    const key = `${l.hsn}|${l.taxRate}`;
-    const group = groups.get(key) ?? { hsn: l.hsn, rate: l.taxRate, taxable: 0 };
+    const key = `${l.kind}|${l.hsn}|${l.taxRate}`;
+    const group = groups.get(key) ?? { kind: l.kind, hsn: l.hsn, rate: l.taxRate, taxable: 0 };
     group.taxable = round2(group.taxable + l.amount - share);
     groups.set(key, group);
   });

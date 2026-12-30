@@ -142,6 +142,26 @@ app.post('/api/invoices', async (req, res) => {
   res.status(201).json(invoice);
 });
 
+// Edit a saved bill. Number, type, status and company details stay the same.
+app.put('/api/invoices/:id', async (req, res) => {
+  const invoice = await Invoice.findById(checkId(req.params.id));
+  if (!invoice) throw new HttpError(404, 'Invoice not found');
+  if (invoice.cancelled || invoice.convertedTo?.id) {
+    throw new HttpError(409, 'A cancelled or converted bill cannot be edited');
+  }
+  const companyState = stateCodeOf(invoice.company?.taxId ?? '');
+  const { convertedFromId: _from, requestId: _request, type: _type, ...data } = parseInvoice(
+    { ...req.body, type: invoice.type },
+    companyState,
+  );
+  if (financialYear(data.issueDate) !== financialYear(String(invoice.issueDate))) {
+    throw new HttpError(400, 'The date must stay in the same financial year as the bill number');
+  }
+  invoice.set(data);
+  await invoice.save();
+  res.json(invoice);
+});
+
 app.get('/api/customers', async (_req, res) => {
   res.json(await Customer.find().sort({ name: 1 }));
 });

@@ -57,7 +57,7 @@ const itemSchema = new Schema(
 const linkSchema = new Schema({ id: String, number: String }, { _id: false });
 
 const taxSchema = new Schema(
-  { hsn: text, rate: Number, taxable: Number, cgst: Number, sgst: Number, igst: Number },
+  { kind: String, hsn: text, rate: Number, taxable: Number, cgst: Number, sgst: Number, igst: Number },
   { _id: false },
 );
 
